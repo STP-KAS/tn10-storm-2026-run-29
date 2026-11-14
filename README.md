@@ -12,9 +12,9 @@
 |---|---|
 | Target | a table: time, distinct public node count, fee estimate desk, fee estimate public, tip block tx count on both. Met if the table is filled. If no free distinct node: `NO SEND`, public half not met, verified count written down |
 | The change | none to load: no families, no heavy lane, no guest. Two normal transactions (100 sompi/gram, key 0 to key 0): one to the desk, one to one public node |
-| Met or not met | open: written after the samples |
-| Retry count | 0 |
+| Met or not met | **met** (retry 1): the paired table is filled ([counts/COMPARE.md](counts/COMPARE.md)); 3 distinct public ids; fee estimates 100 / 100 / 100 on both in every sample |
+| Retry count | 1 (a fresh public connection per read; the first attempt lost its held connection) |
 | Core tags | 7 |
-| Status | in-progress |
+| Status | done (2026-11-14, 03:48–04:01Z) |
 
 Public nodes: only the verified hostname list (REVIEW-01: the desk's five plus four extra, tn10-node.kaspa.com among them); names that time out are dropped from the active list and still logged; raw-address nodes are read-only and are not used here. Aliases (same p2p id) count once. Nodes are written as local numbers only.

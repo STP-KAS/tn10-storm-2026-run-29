@@ -12,6 +12,8 @@ const { CFG, P, connect, to, massOf } = await import(U("lib.mjs")); const { keyA
 const k = createRequire(import.meta.url)(CFG.kaspa_sdk);
 const arg = (n, d) => { const i = process.argv.indexOf("--" + n); return i > 0 ? process.argv[i + 1] : d; }; const has = (n) => process.argv.includes("--" + n);
 const BOT = JSON.parse(fs.readFileSync(arg("botcfg"), "utf8").replace(/^\uFEFF/, ""));
+// retry 1 (03:55Z): the public node's websocket dropped between 60 s samples (3 of 6 reads and the public submit failed with
+// "WebSocket is not connected"); every public read and the public submit now open a fresh connection and close it after.
 const LIST = [...BOT.desk_list, ...BOT.extra].filter((u) => /^wss?:\/\/[a-z]/i.test(u) && !/\/\/\d{1,3}(\.\d{1,3}){3}/.test(u));
 const REC = P("private", "compare29.jsonl"); const rec = (o) => fs.appendFileSync(REC, JSON.stringify({ ts: new Date().toISOString(), ...o }) + "\n");
 const out = (o) => console.log(JSON.stringify(o)); const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -20,7 +22,7 @@ const probe = async (c) => { const s = await to(c.getServerInfo(), 8000); const 
   return { net: s.networkId, synced: !!s.isSynced, version: s.serverVersion, id: String(i.p2pId), mempool: Number(i.mempoolSize), daa_moved: d2 - d1 }; };
 const desk = await connect(CFG.main_node_url, 3); const dp = await probe(desk);
 if (dp.net !== "testnet-10" || !dp.synced) { out({ refuse: "desk not tn10/synced" }); process.exit(2); }
-const res = await Promise.all(LIST.map(async (u, n) => { try { const c = await open(u); const p = await probe(c); return { n: n + 1, c, ...p, ok: p.net === "testnet-10" && p.synced && p.daa_moved > 0 }; } catch (e) { return { n: n + 1, ok: false, why: /timeout/i.test(String(e?.message)) ? "timeout" : "error" }; } }));
+const res = await Promise.all(LIST.map(async (u, n) => { try { const c = await open(u); const p = await probe(c); return { n: n + 1, u, c, ...p, ok: p.net === "testnet-10" && p.synced && p.daa_moved > 0 }; } catch (e) { return { n: n + 1, ok: false, why: /timeout/i.test(String(e?.message)) ? "timeout" : "error" }; } }));
 const pass = res.filter((r) => r.ok); const ids = new Map(); for (const r of pass) { if (!ids.has(r.id)) ids.set(r.id, []); ids.get(r.id).push(r.n); }
 const alias = [...ids.values()].filter((v) => v.length > 1).map((v) => v.join("=")).join(" ");
 const summary = { at: new Date().toISOString(), desk: { version: dp.version, mempool: dp.mempool, daa_moved: dp.daa_moved }, candidates: LIST.length, passing: pass.length, distinct_ids: ids.size, aliases: alias || "-", same_as_desk: pass.filter((r) => r.id === dp.id).map((r) => r.n), failed: res.filter((r) => !r.ok).map((r) => `${r.n}:${r.why || (r.synced === false ? "not synced" : r.daa_moved <= 0 ? "daa still" : "other")}`), versions: [...new Set(pass.map((r) => r.version))] };
@@ -38,12 +40,12 @@ if (has("paired")) {
   const seen = async (c, id, ms) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { try { const m = await to(c.getMempoolEntry({ transactionId: id, includeOrphanPool: false, filterTransactionPool: false }), 5000); if (m?.mempoolEntry) return Date.now() - t0; } catch {} await sleep(250); } return null; };
   const rows = []; const sub = [];
   for (let s = 1; s <= N; s++) {
-    const t = new Date().toISOString(); let d, p; try { d = await sample(desk); } catch (e) { d = { err: "desk read" }; } try { p = await sample(pub.c); } catch (e) { p = { err: "public read" }; }
+    const t = new Date().toISOString(); let d, p; try { d = await sample(desk); } catch (e) { d = { err: "desk read" }; } try { const pc = await open(pub.u); try { p = await sample(pc); } finally { try { await pc.disconnect(); } catch {} } } catch (e) { p = { err: "public read: " + String(e?.message || e).replace(/wss?:\/\/\S+/g, "<host>").slice(0, 80) }; }
     const row = { sample: s, t: t.slice(11, 19), desk: d, pub: p }; rows.push(row); rec({ step: "sample", public_n: pub.n, ...row }); out(row);
-    if (s === 2 || s === 3) { const [to_, other, lab] = s === 2 ? [desk, pub.c, "desk"] : [pub.c, desk, "public"]; const { tx, fee } = mkTx(bag[s]);
+    if (s === 2 || s === 3) { const pc = await open(pub.u); const [to_, other, lab] = s === 2 ? [desk, pc, "desk"] : [pc, desk, "public"]; const { tx, fee } = mkTx(bag[s]);
       try { const r = await to(to_.submitTransaction({ transaction: tx, allowOrphan: false }), 15000, "submit"); const id = String(r?.transactionId || tx.id); const other_ms = await seen(other, id, 30000);
         const o = { submit_to: lab, accepted: true, fee_tkas: Number(fee) / 1e8, rate: 100, seen_on_other_ms: other_ms }; sub.push(o); rec({ step: "submit", ...o, txid: id }); out(o); }
-      catch (e) { const o = { submit_to: lab, accepted: false, error: String(e?.message || e).replace(/[0-9a-f]{64}/gi, "<id>").slice(0, 300) }; sub.push(o); rec({ step: "submit", ...o }); out(o); } }
+      catch (e) { const o = { submit_to: lab, accepted: false, error: String(e?.message || e).replace(/[0-9a-f]{64}/gi, "<id>").slice(0, 300) }; sub.push(o); rec({ step: "submit", ...o }); out(o); } try { await pc.disconnect(); } catch {} }
     if (s < N) await sleep(GAP);
   }
   out({ paired: "done", public_n: pub.n, public_version: pub.version, samples: rows.length, submits: sub });

@@ -891,3 +891,10 @@ When a fix works, append it here, one block per fix: UTC time, what failed or wo
 
 When a fix works, append it here, one block per fix: UTC time, what failed or worked, what was changed, why that change stays.
 
+```
+- 2026-11-14T03:51Z: the held public wRPC connection dropped between 60 s samples (3 of 6 reads and the public submit failed:
+  "WebSocket is not connected"). Retry 1 opens a fresh connection per public read and for the submit; all 6 samples and the
+  submit worked. Stays.
+- Result: met (paired table filled); public submit landed though not seen in the desk mempool within 30 s.
+```
+
